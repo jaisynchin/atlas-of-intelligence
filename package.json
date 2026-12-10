@@ -1,0 +1,37 @@
+{
+  "name": "atlas-of-intelligence",
+  "version": "1.0.0",
+  "private": true,
+  "description": "An editorial, interactive atlas of artificial intelligence milestones. React + Vite frontend on Cloudflare Pages, Workers API, D1 storage.",
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "shared",
+    "worker",
+    "frontend"
+  ],
+  "scripts": {
+    "dev": "concurrently -n api,web -c magenta,cyan \"npm run dev -w worker\" \"npm run dev -w frontend\"",
+    "build": "npm run build -w frontend",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "db:generate-seed": "tsx scripts/generate-seed.ts",
+    "db:migrate:local": "npm run db:migrate:local -w worker",
+    "db:migrate:remote": "npm run db:migrate:remote -w worker",
+    "deploy:api": "npm run deploy -w worker",
+    "deploy:web": "npm run deploy -w frontend",
+    "check": "npm run typecheck && npm run test && npm run build"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@vitest/coverage-v8": "^5.1.2",
+    "concurrently": "^10.1.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
