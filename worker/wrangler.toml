@@ -16,7 +16,7 @@ ALLOWED_ORIGINS = "http://localhost:5173,http://localhost:4173"
 [[d1_databases]]
 binding = "DB"
 database_name = "atlas-db"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "7e50a5b3-7341-4005-acbc-3bf0c7002b78"
 migrations_dir = "migrations"
 
 # Workers Rate Limiting: at most 20 vote requests per IP per minute.
