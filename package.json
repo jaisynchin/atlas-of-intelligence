@@ -18,6 +18,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "db:generate-seed": "tsx scripts/generate-seed.ts",
+    "globe:generate-land": "tsx scripts/generate-land-dots.ts",
     "db:migrate:local": "npm run db:migrate:local -w worker",
     "db:migrate:remote": "npm run db:migrate:remote -w worker",
     "deploy:api": "npm run deploy -w worker",

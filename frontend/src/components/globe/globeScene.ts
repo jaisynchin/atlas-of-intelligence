@@ -25,6 +25,7 @@ import {
 } from 'three';
 import { CATEGORY_META } from '@atlas/shared';
 import type { LocationStat } from '@atlas/shared';
+import { LAND_DOTS } from './landDots';
 
 export interface GlobePalette {
   readonly dot: string;
@@ -36,7 +37,6 @@ export interface GlobePalette {
 
 export const GLOBE_RADIUS = 1;
 export const ARC_SEGMENTS = 64;
-const DOT_COUNT = 2800;
 const UP = new Vector3(0, 1, 0);
 
 /** Converts geographic coordinates to a point on the sphere (three.js axes). */
@@ -55,14 +55,11 @@ export function rotationForLongitude(lng: number): number {
   return (-(lng + 90) * Math.PI) / 180;
 }
 
-function fibonacciSphere(count: number, radius: number): Float32Array {
-  const positions = new Float32Array(count * 3);
-  const golden = Math.PI * (3 - Math.sqrt(5));
-  for (let i = 0; i < count; i += 1) {
-    const y = 1 - (i / (count - 1)) * 2;
-    const r = Math.sqrt(1 - y * y);
-    const theta = golden * i;
-    positions.set([Math.cos(theta) * r * radius, y * radius, Math.sin(theta) * r * radius], i * 3);
+/** Sphere positions for the generated land dots, which are stored as lat/lng in tenths of a degree. */
+function landDotPositions(radius: number): Float32Array {
+  const positions = new Float32Array((LAND_DOTS.length / 2) * 3);
+  for (let i = 0; i < LAND_DOTS.length; i += 2) {
+    latLngToVector(LAND_DOTS[i]! / 10, LAND_DOTS[i + 1]! / 10, radius).toArray(positions, (i / 2) * 3);
   }
   return positions;
 }
@@ -184,8 +181,8 @@ export function createGlobeScene(
   scene.add(globe);
 
   const dotGeometry = new BufferGeometry();
-  dotGeometry.setAttribute('position', new Float32BufferAttribute(fibonacciSphere(DOT_COUNT, GLOBE_RADIUS), 3));
-  const dotMaterial = new PointsMaterial({ size: 0.016, sizeAttenuation: true, transparent: true, opacity: 0.9 });
+  dotGeometry.setAttribute('position', new Float32BufferAttribute(landDotPositions(GLOBE_RADIUS), 3));
+  const dotMaterial = new PointsMaterial({ size: 0.021, sizeAttenuation: true, transparent: true, opacity: 0.95 });
   const occluderMaterial = new MeshBasicMaterial();
   const graticuleMaterial = new LineBasicMaterial({ transparent: true, opacity: 0.22, depthWrite: false });
   createGraticule(graticuleMaterial).forEach((line) => globe.add(line));
