@@ -53,7 +53,7 @@ describe('App', () => {
     render(<App />);
 
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/taught machines to think/i);
-    expect(await screen.findByText(/36 milestones/)).toBeInTheDocument();
+    expect(await screen.findByText(new RegExp(`${SEED_ENTRIES.length} milestones`))).toBeInTheDocument();
     expect(screen.getAllByRole('article').length).toBeGreaterThan(30);
     expect(screen.getByText('Milestones per year')).toBeInTheDocument();
     expect(screen.getByRole('img', { name: /share of milestones by region/i })).toBeInTheDocument();
@@ -68,7 +68,7 @@ describe('App', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(fakeApi);
     const user = userEvent.setup();
     render(<App />);
-    await screen.findByText(/36 milestones/);
+    await screen.findByText(new RegExp(`${SEED_ENTRIES.length} milestones`));
 
     await user.type(screen.getByRole('searchbox'), 'alphafold');
     expect(await screen.findByText(/2 milestones/)).toBeInTheDocument();
@@ -118,7 +118,7 @@ describe('App', () => {
   it('falls back to the bundled dataset when the API is down', async () => {
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'));
     render(<App />);
-    expect(await screen.findByText(/36 milestones/)).toBeInTheDocument();
+    expect(await screen.findByText(new RegExp(`${SEED_ENTRIES.length} milestones`))).toBeInTheDocument();
     expect(screen.getAllByText('Offline copy')[0]).toBeInTheDocument();
     expect(screen.getByText(/no votes yet/i)).toBeInTheDocument();
   });
