@@ -101,6 +101,23 @@ Milestones live in `shared/src/data.ts`. After editing them:
 1. Run `npm run db:generate-seed`. The seed migration is an idempotent upsert, so re-running it is safe.
 2. Add the regenerated SQL as a **new** migration file (for example, `0003_update_seed.sql`). D1 records applied migrations by filename, so it will not re-apply a changed `0002`.
 
+### Weekly update agent
+
+`.github/workflows/weekly-update.yml` runs every Monday (02:00 UTC). Claude researches new milestones from primary sources and drafts them into `shared/src/data.ts`; its instructions are in [`docs/weekly-update-agent.md`](docs/weekly-update-agent.md).
+
+The AI step holds a read-only token and no deploy credentials. A separate job then decides whether anything is published, using `scripts/weekly-update.ts`:
+
+- only additions are allowed (existing entries must be untouched), at most 3 per run;
+- every entry must pass `shared/src/entryRules.ts` and cite an `https` page on a domain in `scripts/source-allowlist.json`;
+- each cited page is fetched again (it must load, stay on an allowed host and mention the organisation or title);
+- typecheck and tests must pass.
+
+Anything that fails a check is dropped and nothing is published. Passing entries are committed to `main` with a new migration, and CI deploys them.
+
+- **Secret required:** `CLAUDE_CODE_OAUTH_TOKEN` (create it with `claude setup-token` and store it as a repository secret). Runs use the owner's Claude plan allowance.
+- **Time limit:** updates run until `UPDATES_END_DATE` in the workflow file. After it, the workflow only opens an issue asking whether to continue. Change the date to continue, or disable the workflow to stop.
+- **Trying it:** run the workflow manually from the Actions tab (`workflow_dispatch`).
+
 ## Deploying to Cloudflare
 
 You need a Cloudflare account. Run `npx wrangler login` once.

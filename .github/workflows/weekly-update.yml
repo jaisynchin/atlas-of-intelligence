@@ -1,0 +1,161 @@
+name: Weekly atlas update
+
+# Claude drafts new milestones, then deterministic checks decide whether anything is published.
+#
+#   gate    Is today inside the update window? After UPDATES_END_DATE it only opens an issue.
+#   draft   Claude (read-only token, no deploy secrets) edits shared/src/data.ts in a scratch checkout.
+#   publish Validates the draft with scripts/weekly-update.ts, runs the tests, commits to main
+#           and starts CI/Deploy. Anything that fails a check is dropped and nothing is published.
+#
+# The AI step never holds write access or Cloudflare credentials.
+
+on:
+  schedule:
+    - cron: '0 2 * * 1' # Mondays 02:00 UTC
+  workflow_dispatch:
+
+env:
+  # Updates run through this date (UTC, inclusive). Afterwards the workflow only opens an issue asking
+  # whether to continue. To continue, change this date in a commit.
+  UPDATES_END_DATE: '2027-01-10'
+
+permissions: {}
+
+concurrency:
+  group: weekly-atlas-update
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: Check update window
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    outputs:
+      active: ${{ steps.window.outputs.active }}
+    steps:
+      - id: window
+        run: |
+          today="$(date -u +%F)"
+          if [[ "$today" > "$UPDATES_END_DATE" ]]; then
+            echo "active=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "active=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Ask whether to continue
+        if: steps.window.outputs.active == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          title="Weekly atlas updates paused: continue?"
+          open="$(gh issue list --state open --search "in:title \"$title\"" --json number --jq length)"
+          if [ "$open" = "0" ]; then
+            gh issue create --title "$title" --body "The trial period for automated weekly updates ended on $UPDATES_END_DATE. Nothing further will run until you decide. To continue, change UPDATES_END_DATE in .github/workflows/weekly-update.yml (or ask Claude to). To stop for good, disable the 'Weekly atlas update' workflow. See commits titled 'weekly milestone update' for what was published."
+          fi
+
+  draft:
+    name: Draft with Claude
+    needs: gate
+    if: needs.gate.outputs.active == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          prompt: |
+            Follow docs/weekly-update-agent.md exactly. Add up to three well-sourced AI milestones to
+            shared/src/data.ts, or add nothing if none qualify. Edit no other file.
+          claude_args: >-
+            --max-turns 40
+            --allowedTools "Read,Edit,Glob,Grep,WebSearch,WebFetch"
+
+      - id: diff
+        name: Require that only data.ts changed
+        run: |
+          changed="$(git diff --name-only HEAD)"
+          if [ -z "$changed" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "No milestones proposed."
+            exit 0
+          fi
+          if [ "$changed" != "shared/src/data.ts" ]; then
+            echo "Unexpected tracked files changed:"
+            echo "$changed"
+            exit 1
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload draft
+        if: steps.diff.outputs.changed == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: draft-data
+          path: shared/src/data.ts
+          retention-days: 7
+
+  publish:
+    name: Validate and publish
+    needs: draft
+    if: needs.draft.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: draft-data
+          path: draft
+
+      - name: Apply the draft
+        run: cp draft/data.ts shared/src/data.ts
+
+      - run: npm ci
+
+      - id: validate
+        name: Validate the draft and create the migration
+        run: npx tsx scripts/weekly-update.ts
+
+      - name: Typecheck and test
+        if: steps.validate.outputs.changed == 'true'
+        run: |
+          npm run typecheck
+          npm run test
+
+      - name: Commit and push
+        if: steps.validate.outputs.changed == 'true'
+        env:
+          SLUGS: ${{ steps.validate.outputs.slugs }}
+        run: |
+          git config user.name "atlas-update-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add shared/src/data.ts worker/migrations
+          git commit -m "feat: weekly milestone update $(date -u +%F)" -m "Added: $SLUGS"
+          git push origin HEAD:main
+
+      - name: Start CI and deploy
+        if: steps.validate.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run ci.yml --ref main
