@@ -17,6 +17,11 @@ vi.mock('../src/components/globe/GlobeCanvas', () => ({
 }));
 
 const entries: Entry[] = SEED_ENTRIES.map((e, i) => ({ ...e, votes: i === 3 ? 5 : 0 }));
+/** Expected counts are derived from the dataset so adding milestones never breaks these tests. */
+const POLICY_COUNT = SEED_ENTRIES.filter((e) => e.category === 'policy').length;
+const ALPHAFOLD_COUNT = SEED_ENTRIES.filter((e) =>
+  [e.title, e.org, e.summary, e.city, e.country, ...e.tags].join(' ').toLowerCase().includes('alphafold'),
+).length;
 
 function envelope(data: unknown, status = 200) {
   return new Response(JSON.stringify({ success: status < 400, data: status < 400 ? data : null, error: status < 400 ? null : data }), {
@@ -71,13 +76,13 @@ describe('App', () => {
     await screen.findByText(new RegExp(`${SEED_ENTRIES.length} milestones`));
 
     await user.type(screen.getByRole('searchbox'), 'alphafold');
-    expect(await screen.findByText(/2 milestones/)).toBeInTheDocument();
+    expect(await screen.findByText(new RegExp(`${ALPHAFOLD_COUNT} milestone`))).toBeInTheDocument();
     expect(window.location.search).toContain('q=alphafold');
 
     await user.clear(screen.getByRole('searchbox'));
     await user.click(screen.getByRole('button', { name: /^policy: \d+ milestones/i }));
     await waitFor(() => expect(window.location.search).toContain('category=policy'));
-    expect(await screen.findByText(/3 milestones/)).toBeInTheDocument();
+    expect(await screen.findByText(new RegExp(`${POLICY_COUNT} milestone`))).toBeInTheDocument();
 
     await user.click(await screen.findByRole('button', { name: /globe stub/i }));
     await waitFor(() => expect(screen.getByRole('searchbox')).toHaveValue('San Francisco'));
