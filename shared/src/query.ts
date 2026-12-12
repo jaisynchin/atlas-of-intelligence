@@ -8,6 +8,7 @@ import type {
   EntryQuery,
   LocationStat,
   SortOrder,
+  YearCount,
 } from './types';
 
 export const MAX_PAGE_SIZE = 100;
@@ -106,6 +107,11 @@ function dominant(categories: readonly Category[]): Category {
   return [...categories].sort((a, b) => (counts[b] ?? 0) - (counts[a] ?? 0))[0] ?? 'models';
 }
 
+function yearCounts(group: readonly Entry[]): YearCount[] {
+  const counts = countBy(group, (e) => e.year);
+  return [...counts.entries()].map(([year, count]) => ({ year, count })).sort((a, b) => a.year - b.year);
+}
+
 export function computeLocations(entries: readonly Entry[]): LocationStat[] {
   const groups = entries.reduce<Record<string, readonly Entry[]>>(
     (acc, e) => ({ ...acc, [e.city]: [...(acc[e.city] ?? []), e] }),
@@ -121,6 +127,7 @@ export function computeLocations(entries: readonly Entry[]): LocationStat[] {
         lng: first.lng,
         count: group.length,
         firstYear: Math.min(...group.map((e) => e.year)),
+        byYear: yearCounts(group),
         orgs: [...new Set(group.map((e) => e.org))].sort(),
         dominantCategory: dominant(group.map((e) => e.category)),
       };
@@ -154,4 +161,37 @@ export function computeStats(entries: readonly Entry[]): AtlasStats {
       .slice(0, TOP_VOTED_LIMIT)
       .map(({ slug, title, org, votes }) => ({ slug, title, org, votes })),
   };
+}
+
+// ---- Time-lapse helpers: derive the atlas "as of" a given year from per-city yearly counts. ----
+
+/** Per-year counts for a city. Older API responses lack `byYear`, so fall back to the whole count at `firstYear`. */
+function yearlyCounts(location: LocationStat): readonly YearCount[] {
+  return location.byYear ?? [{ year: location.firstYear, count: location.count }];
+}
+
+/** Milestones in a city up to and including `year`. */
+export function countAsOf(location: LocationStat, year: number): number {
+  return yearlyCounts(location).reduce((sum, y) => (y.year <= year ? sum + y.count : sum), 0);
+}
+
+/** Total milestones across all cities up to and including `year`. */
+export function totalAsOf(locations: readonly LocationStat[], year: number): number {
+  return locations.reduce((sum, l) => sum + countAsOf(l, year), 0);
+}
+
+/** Number of cities with at least one milestone up to and including `year`. */
+export function visibleCitiesAsOf(locations: readonly LocationStat[], year: number): number {
+  return locations.filter((l) => countAsOf(l, year) > 0).length;
+}
+
+/** Earliest and latest milestone years, or null when there is nothing to plot. */
+export function yearBounds(locations: readonly LocationStat[]): { min: number; max: number } | null {
+  const years = locations.flatMap((l) => yearlyCounts(l).map((y) => y.year));
+  return years.length ? { min: Math.min(...years), max: Math.max(...years) } : null;
+}
+
+/** Cities whose first milestone falls in `year`, busiest first. */
+export function citiesJoinedIn(locations: readonly LocationStat[], year: number): LocationStat[] {
+  return locations.filter((l) => l.firstYear === year).sort((a, b) => b.count - a.count || a.city.localeCompare(b.city));
 }

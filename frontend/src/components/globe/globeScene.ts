@@ -23,7 +23,7 @@ import {
   Vector3,
   WebGLRenderer,
 } from 'three';
-import { CATEGORY_META } from '@atlas/shared';
+import { CATEGORY_META, countAsOf } from '@atlas/shared';
 import type { LocationStat } from '@atlas/shared';
 import { LAND_DOTS } from './landDots';
 
@@ -78,11 +78,46 @@ function createAtmosphere(color: string): Mesh<SphereGeometry, ShaderMaterial> {
   return new Mesh(new SphereGeometry(GLOBE_RADIUS * 1.12, 48, 48), material);
 }
 
+/** Mutable animation state of a marker: how many milestones are drawn now versus where it is easing to. */
+export interface MarkerDisplay {
+  /** Milestone count currently drawn; eases toward `target` so spikes grow and shrink smoothly. */
+  count: number;
+  target: number;
+  /** 1 right after the city appears on the map, decaying to 0; drives the arrival flash. */
+  flash: number;
+}
+
 export interface Marker {
   readonly location: LocationStat;
+  readonly group: Group;
+  readonly spike: Mesh;
+  readonly cap: Mesh;
   readonly hit: Mesh;
   readonly ring: Mesh<RingGeometry, MeshBasicMaterial>;
   readonly phase: number;
+  readonly maxCount: number;
+  readonly display: MarkerDisplay;
+}
+
+const SPIKE_BASE = 0.08;
+const SPIKE_RANGE = 0.32;
+/** Below this drawn count a city is treated as not yet on the map. */
+const VISIBLE_THRESHOLD = 0.05;
+
+export function spikeHeight(count: number, maxCount: number): number {
+  return SPIKE_BASE + (count / maxCount) * SPIKE_RANGE;
+}
+
+/** Sizes and shows or hides a marker for the milestone count currently drawn. */
+function applyMarkerLevel(marker: Marker): void {
+  const { count } = marker.display;
+  const { lat, lng } = marker.location;
+  marker.group.visible = count > VISIBLE_THRESHOLD;
+  if (!marker.group.visible) return;
+  const height = spikeHeight(count, marker.maxCount);
+  marker.spike.scale.y = height;
+  marker.cap.position.copy(latLngToVector(lat, lng, GLOBE_RADIUS + height));
+  marker.hit.position.copy(latLngToVector(lat, lng, GLOBE_RADIUS + height / 2));
 }
 
 function createMarker(location: LocationStat, maxCount: number, index: number): { group: Group; marker: Marker } {
@@ -91,15 +126,14 @@ function createMarker(location: LocationStat, maxCount: number, index: number): 
   const surface = latLngToVector(location.lat, location.lng);
   const normal = surface.clone().normalize();
 
-  const height = 0.08 + (location.count / maxCount) * 0.32;
-  const spikeGeometry = new CylinderGeometry(0.0055, 0.0055, height, 6);
-  spikeGeometry.translate(0, height / 2, 0);
+  // Unit-height spike scaled to the drawn count, so the time-lapse can resize it without rebuilding geometry.
+  const spikeGeometry = new CylinderGeometry(0.0055, 0.0055, 1, 6);
+  spikeGeometry.translate(0, 0.5, 0);
   const spike = new Mesh(spikeGeometry, new MeshBasicMaterial({ color }));
   spike.position.copy(surface);
   spike.quaternion.copy(new Quaternion().setFromUnitVectors(UP, normal));
 
   const cap = new Mesh(new SphereGeometry(0.016, 12, 12), new MeshBasicMaterial({ color }));
-  cap.position.copy(latLngToVector(location.lat, location.lng, GLOBE_RADIUS + height));
 
   const ring = new Mesh(
     new RingGeometry(0.02, 0.028, 32),
@@ -112,15 +146,28 @@ function createMarker(location: LocationStat, maxCount: number, index: number): 
     new SphereGeometry(0.075, 8, 8),
     new MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
   );
-  hit.position.copy(latLngToVector(location.lat, location.lng, GLOBE_RADIUS + height / 2));
 
   group.add(spike, cap, ring, hit);
-  return { group, marker: { location, hit, ring, phase: index * 0.7 } };
+  const marker: Marker = {
+    location,
+    group,
+    spike,
+    cap,
+    hit,
+    ring,
+    phase: index * 0.7,
+    maxCount,
+    display: { count: location.count, target: location.count, flash: 0 },
+  };
+  applyMarkerLevel(marker);
+  return { group, marker };
 }
 
 export interface Arc {
   readonly line: Line<BufferGeometry, LineBasicMaterial>;
   readonly offset: number;
+  readonly from: LocationStat;
+  readonly to: LocationStat;
 }
 
 function createArc(from: LocationStat, to: LocationStat, color: string, offset: number): Arc {
@@ -131,7 +178,7 @@ function createArc(from: LocationStat, to: LocationStat, color: string, offset: 
   const points = new QuadraticBezierCurve3(start, mid, end).getPoints(ARC_SEGMENTS);
   const geometry = new BufferGeometry().setFromPoints(points);
   const material = new LineBasicMaterial({ color, transparent: true, opacity: 0.55, depthWrite: false });
-  return { line: new Line(geometry, material), offset };
+  return { line: new Line(geometry, material), offset, from, to };
 }
 
 const GRATICULE_STEP = 30;
@@ -161,8 +208,19 @@ export interface GlobeScene {
   readonly markers: readonly Marker[];
   readonly arcs: readonly Arc[];
   applyPalette(palette: GlobePalette): void;
+  /**
+   * Shows the atlas as of a year (null = everything). Cities appear, with an arrival flash, once their first
+   * milestone is reached; spikes grow with the cumulative count. Pass `immediate` to skip the easing.
+   */
+  setYear(year: number | null, immediate?: boolean): void;
+  /** Advances marker easing by one frame. Returns true while anything is still moving. */
+  stepMarkers(): boolean;
   dispose(): void;
 }
+
+const EASE = 0.14;
+const FLASH_DECAY = 0.018;
+const SNAP_DISTANCE = 0.01;
 
 export function createGlobeScene(
   canvas: HTMLCanvasElement,
@@ -217,6 +275,42 @@ export function createGlobeScene(
   }
   applyPalette(palette);
 
+  function setYear(year: number | null, immediate = false): void {
+    markers.forEach((marker) => {
+      const target = year === null ? marker.location.count : countAsOf(marker.location, year);
+      const arriving = marker.display.target <= 0 && target > 0 && year !== null;
+      Object.assign(marker.display, { target, flash: arriving && !immediate ? 1 : marker.display.flash });
+      if (immediate) {
+        marker.display.count = target;
+        marker.display.flash = 0;
+        applyMarkerLevel(marker);
+      }
+    });
+    arcs.forEach((arc) => {
+      arc.line.visible =
+        year === null || (countAsOf(arc.from, year) > 0 && countAsOf(arc.to, year) > 0);
+    });
+  }
+
+  function stepMarkers(): boolean {
+    let moving = false;
+    markers.forEach((marker) => {
+      const { display } = marker;
+      const distance = display.target - display.count;
+      if (Math.abs(distance) > SNAP_DISTANCE) {
+        // A city that is arriving starts from nothing so its spike visibly rises out of the surface.
+        display.count += distance * EASE;
+        moving = true;
+      } else if (display.count !== display.target) {
+        display.count = display.target;
+      }
+      display.flash = Math.max(0, display.flash - FLASH_DECAY);
+      moving = moving || display.flash > 0;
+      applyMarkerLevel(marker);
+    });
+    return moving;
+  }
+
   function dispose(): void {
     scene.traverse((object) => {
       const mesh = object as Partial<Mesh>;
@@ -228,5 +322,5 @@ export function createGlobeScene(
     renderer.dispose();
   }
 
-  return { renderer, scene, camera, globe, markers, arcs, applyPalette, dispose };
+  return { renderer, scene, camera, globe, markers, arcs, applyPalette, setYear, stepMarkers, dispose };
 }

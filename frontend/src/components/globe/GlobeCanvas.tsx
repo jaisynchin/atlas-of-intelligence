@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Raycaster, Vector2, Vector3 } from 'three';
 import type { LocationStat } from '@atlas/shared';
-import { CATEGORY_META } from '@atlas/shared';
+import { CATEGORY_META, countAsOf } from '@atlas/shared';
 import type { Theme } from '../../hooks/useTheme';
-import { ARC_SEGMENTS, createGlobeScene } from './globeScene';
+import { ARC_SEGMENTS, createGlobeScene, rotationForLongitude } from './globeScene';
 import type { GlobePalette, GlobeScene, Marker } from './globeScene';
 
 const PALETTES: Record<Theme, GlobePalette> = {
@@ -16,6 +16,12 @@ const DRAG_SENSITIVITY = 0.005;
 const INERTIA = 0.94;
 const MAX_TILT = 1.1;
 const ARC_CYCLE_SECONDS = 4.5;
+const FOCUS_EASE = 0.07;
+const FOCUS_DONE = 0.01;
+const FOCUS_TILT_FACTOR = 0.7;
+const FOCUS_TILT_MIN = -0.3;
+const FOCUS_TILT_MAX = 0.9;
+const FLASH_SCALE = 5;
 
 interface Hover {
   readonly location: LocationStat;
@@ -26,7 +32,17 @@ interface Hover {
 interface Props {
   readonly locations: readonly LocationStat[];
   readonly theme: Theme;
+  /** Show the atlas as of this year (time-lapse). Null or undefined shows every milestone. */
+  readonly year?: number | null;
+  /** A city to turn the globe toward, e.g. one that has just appeared on the map. */
+  readonly focus?: LocationStat | null;
   readonly onSelect?: (location: LocationStat) => void;
+}
+
+/** Shortest signed angle from `from` to `to`, in radians. */
+function angleDelta(from: number, to: number): number {
+  const turn = Math.PI * 2;
+  return ((((to - from) % turn) + turn + Math.PI) % turn) - Math.PI;
 }
 
 /** Finds the front-facing marker under the pointer, if any. */
@@ -38,15 +54,19 @@ function pickMarker(
   raycaster.setFromCamera(pointer, globe.camera);
   const hits = raycaster.intersectObjects(globe.markers.map((m) => m.hit), false);
   const world = new Vector3();
-  const front = hits.find((h) => h.object.getWorldPosition(world).z > 0.15);
+  const front = hits.find((h) => {
+    const marker = globe.markers.find((m) => m.hit === h.object);
+    return marker?.group.visible === true && h.object.getWorldPosition(world).z > 0.15;
+  });
   return front ? globe.markers.find((m) => m.hit === front.object) : undefined;
 }
 
 function animateFrame(globe: GlobeScene, time: number): void {
   globe.markers.forEach((marker) => {
     const t = ((time / 1000 + marker.phase) % 2.4) / 2.4;
-    marker.ring.scale.setScalar(1 + t * 2.6);
-    marker.ring.material.opacity = 0.8 * (1 - t);
+    const { flash } = marker.display;
+    marker.ring.scale.setScalar(1 + t * 2.6 + flash * FLASH_SCALE);
+    marker.ring.material.opacity = Math.max(0.8 * (1 - t), flash);
   });
   globe.arcs.forEach((arc) => {
     const t = ((time / 1000 / ARC_CYCLE_SECONDS + arc.offset) % 1.4) / 1.4;
@@ -57,14 +77,17 @@ function animateFrame(globe: GlobeScene, time: number): void {
   });
 }
 
-export default function GlobeCanvas({ locations, theme, onSelect }: Props) {
+export default function GlobeCanvas({ locations, theme, year = null, focus = null, onSelect }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sceneRef = useRef<GlobeScene | null>(null);
   const onSelectRef = useRef(onSelect);
+  const yearRef = useRef(year);
+  const focusTarget = useRef<{ y: number; x: number } | null>(null);
   const [hover, setHover] = useState<Hover | null>(null);
 
   onSelectRef.current = onSelect;
+  yearRef.current = year;
 
   // Rebuild the scene only when the plotted content changes, not on every new array identity.
   const contentKey = locations.map((l) => `${l.city}:${l.count}:${l.dominantCategory}`).join('|');
@@ -85,6 +108,7 @@ export default function GlobeCanvas({ locations, theme, onSelect }: Props) {
     sceneRef.current = globe;
 
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    globe.setYear(yearRef.current, true);
     const raycaster = new Raycaster();
     const pointer = new Vector2();
     const drag = { active: false, moved: false, x: 0, y: 0, vx: 0, vy: 0 };
@@ -101,7 +125,17 @@ export default function GlobeCanvas({ locations, theme, onSelect }: Props) {
     const loop = (time: number) => {
       frame = requestAnimationFrame(loop);
       if (!visible) return;
-      if (!drag.active) {
+      globe.stepMarkers();
+      const target = focusTarget.current;
+      if (target && !drag.active) {
+        const dy = angleDelta(globe.globe.rotation.y, target.y);
+        const dx = target.x - globe.globe.rotation.x;
+        globe.globe.rotation.y += dy * FOCUS_EASE;
+        globe.globe.rotation.x += dx * FOCUS_EASE;
+        drag.vx = 0;
+        drag.vy = 0;
+        if (Math.abs(dy) < FOCUS_DONE && Math.abs(dx) < FOCUS_DONE) focusTarget.current = null;
+      } else if (!drag.active) {
         globe.globe.rotation.y += drag.vy + (reducedMotion ? 0 : AUTO_ROTATE_SPEED);
         globe.globe.rotation.x = Math.max(-MAX_TILT, Math.min(MAX_TILT, globe.globe.rotation.x + drag.vx));
         drag.vx *= INERTIA;
@@ -118,6 +152,7 @@ export default function GlobeCanvas({ locations, theme, onSelect }: Props) {
     };
 
     const onPointerDown = (event: PointerEvent) => {
+      focusTarget.current = null;
       Object.assign(drag, { active: true, moved: false, x: event.clientX, y: event.clientY, vx: 0, vy: 0 });
       canvas.setPointerCapture(event.pointerId);
     };
@@ -190,6 +225,21 @@ export default function GlobeCanvas({ locations, theme, onSelect }: Props) {
     sceneRef.current?.applyPalette(PALETTES[theme]);
   }, [theme]);
 
+  useEffect(() => {
+    sceneRef.current?.setYear(year);
+  }, [year]);
+
+  // A null focus leaves any turn already under way to finish; dragging the globe cancels it.
+  useEffect(() => {
+    if (!focus) return;
+    focusTarget.current = {
+      y: rotationForLongitude(focus.lng),
+      x: Math.max(FOCUS_TILT_MIN, Math.min(FOCUS_TILT_MAX, ((focus.lat * Math.PI) / 180) * FOCUS_TILT_FACTOR)),
+    };
+  }, [focus]);
+
+  const shownCount = hover ? (year === null ? hover.location.count : countAsOf(hover.location, year)) : 0;
+
   return (
     <div ref={containerRef} className="relative h-full w-full">
       <canvas
@@ -208,7 +258,7 @@ export default function GlobeCanvas({ locations, theme, onSelect }: Props) {
           </p>
           <p className="display mt-1 text-xl">{hover.location.city}</p>
           <p className="mt-1 text-xs text-fg-muted">
-            {hover.location.count} milestone{hover.location.count === 1 ? '' : 's'} · {hover.location.orgs.slice(0, 3).join(', ')}
+            {shownCount} milestone{shownCount === 1 ? '' : 's'} · {hover.location.orgs.slice(0, 3).join(', ')}
             {hover.location.orgs.length > 3 ? '…' : ''}
           </p>
           <p className="mt-2 text-[11px] text-fg-subtle">Click to filter the archive</p>

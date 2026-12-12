@@ -85,6 +85,8 @@ export interface LocationStat {
   readonly count: number;
   /** Year of the earliest milestone recorded in this city. */
   readonly firstYear: number;
+  /** Milestones per year in this city (only years that have any), ascending. Drives the time-lapse. */
+  readonly byYear: readonly YearCount[];
   readonly orgs: readonly string[];
   readonly dominantCategory: Category;
 }

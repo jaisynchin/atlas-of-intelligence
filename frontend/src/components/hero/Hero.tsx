@@ -1,8 +1,11 @@
-import { Suspense, lazy } from 'react';
+import { Suspense, lazy, useMemo } from 'react';
 import { motion } from 'motion/react';
 import { ArrowDown, MousePointerClick } from 'lucide-react';
+import { citiesJoinedIn, yearBounds } from '@atlas/shared';
 import type { AtlasStats, LocationStat } from '@atlas/shared';
 import type { Theme } from '../../hooks/useTheme';
+import { useTimeLapse } from '../../hooks/useTimeLapse';
+import { TimeLapseControls } from '../globe/TimeLapseControls';
 import { AnimatedNumber } from '../ui/AnimatedNumber';
 
 const GlobeCanvas = lazy(() => import('../globe/GlobeCanvas'));
@@ -31,6 +34,12 @@ function GlobeFallback() {
 }
 
 export function Hero({ stats, theme, onSelectLocation }: Props) {
+  const locations = stats?.locations;
+  const bounds = useMemo(() => (locations ? yearBounds(locations) : null), [locations]);
+  const timeLapse = useTimeLapse(bounds);
+  // While replaying, turn the globe toward the busiest city that has just joined the map.
+  const arriving = timeLapse.playing && locations && timeLapse.year !== null ? citiesJoinedIn(locations, timeLapse.year)[0] : undefined;
+
   const figures = [
     { label: 'Milestones', value: stats?.total ?? 0 },
     { label: 'Organisations', value: stats?.organisations ?? 0 },
@@ -99,18 +108,36 @@ export function Hero({ stats, theme, onSelectLocation }: Props) {
           initial={{ opacity: 0, scale: 0.92 }}
           animate={{ opacity: 1, scale: 1 }}
           transition={{ duration: 1.4, ease: [0.22, 1, 0.36, 1], delay: 0.2 }}
-          className="relative aspect-square w-full max-w-[min(640px,calc(100svh-7rem))] justify-self-center"
+          className="flex w-full flex-col items-center gap-3 justify-self-center"
         >
-          {stats ? (
-            <Suspense fallback={<GlobeFallback />}>
-              <GlobeCanvas locations={stats.locations} theme={theme} onSelect={onSelectLocation} />
-            </Suspense>
-          ) : (
-            <GlobeFallback />
+          <div className="relative aspect-square w-full max-w-[min(600px,calc(100svh-16rem))] min-w-[18rem]">
+            {stats ? (
+              <Suspense fallback={<GlobeFallback />}>
+                <GlobeCanvas
+                  locations={stats.locations}
+                  theme={theme}
+                  year={timeLapse.year}
+                  focus={arriving ?? null}
+                  onSelect={onSelectLocation}
+                />
+              </Suspense>
+            ) : (
+              <GlobeFallback />
+            )}
+            <p className="pointer-events-none absolute bottom-0 left-1/2 inline-flex -translate-x-1/2 items-center gap-2 whitespace-nowrap text-xs text-fg-subtle">
+              <MousePointerClick size={14} aria-hidden /> Drag to spin · Spike height = milestones per city
+            </p>
+          </div>
+          {stats && bounds && timeLapse.year !== null && (
+            <TimeLapseControls
+              locations={stats.locations}
+              bounds={bounds}
+              year={timeLapse.year}
+              playing={timeLapse.playing}
+              onToggle={timeLapse.toggle}
+              onYearChange={timeLapse.setYear}
+            />
           )}
-          <p className="pointer-events-none absolute bottom-2 left-1/2 inline-flex -translate-x-1/2 items-center gap-2 whitespace-nowrap text-xs text-fg-subtle">
-            <MousePointerClick size={14} aria-hidden /> Drag to spin · Spike height = milestones per city
-          </p>
         </motion.div>
       </div>
     </section>
