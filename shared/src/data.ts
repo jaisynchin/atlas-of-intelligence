@@ -611,4 +611,18 @@ export const SEED_ENTRIES: readonly SeedEntry[] = [
     featured: false,
     url: 'https://blog.google/innovation-and-ai/technology/ai/google-ai-updates-november-2026/',
   }),
+  entry({
+    slug: 'gpt-6-astra',
+    title: 'GPT-6 Astra',
+    org: 'OpenAI',
+    category: 'models',
+    year: 2026,
+    month: 9,
+    summary: 'OpenAI introduced GPT-6 Astra, a frontier model focused on coding, research and computer use.',
+    body: 'GPT-6 Astra was rolled out first to a limited set of organizations, then to paid ChatGPT plans and the API. OpenAI reported 72.6% on OSWorld 2.0, about 47% less time per task than GPT-5.6 Sol, and said Astra meets the Critical threshold in cybersecurity under its Preparedness Framework. It limited advanced cyber tasks such as exploit creation at launch.',
+    tags: ['llm', 'computer use', 'safety'],
+    place: PLACES.sanFrancisco,
+    featured: false,
+    url: 'https://openai.com/index/gpt-6-astra/',
+  }),
 ];
