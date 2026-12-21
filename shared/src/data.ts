@@ -625,4 +625,18 @@ export const SEED_ENTRIES: readonly SeedEntry[] = [
     featured: false,
     url: 'https://openai.com/index/gpt-6-astra/',
   }),
+  entry({
+    slug: 'mistral-5-preview',
+    title: 'Mistral 5 Nano and Flash',
+    org: 'Mistral AI',
+    category: 'open-source',
+    year: 2026,
+    month: 12,
+    summary: 'Mistral AI previewed the Mistral 5 family with two open-weight models, Nano and Flash.',
+    body: 'Mistral AI announced a preview of the Mistral 5 family in December 2026. Mistral 5 Nano has 95B total parameters (7B active) and Mistral 5 Flash has 422B (24B active). Both are released as open weights under a modified MIT licence, with weights on Hugging Face and access through the Mistral platform API and OpenRouter.',
+    tags: ['open weights', 'model family'],
+    place: PLACES.paris,
+    featured: false,
+    url: 'https://mistral.ai/news/mistral-5/',
+  }),
 ];
